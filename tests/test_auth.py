@@ -30,7 +30,7 @@ def test_contrasena_incorrecta(browser, make_user, q):
     assert "Usuario o contraseña incorrectos" in r.get_data(as_text=True)
     ev = last_event(q, "LOGIN_FALLIDO", u["username"])
     assert ev and ev["outcome"] == "FALLO"
-    assert b.get("/").status_code == 302  # sigue sin sesión
+    assert b.get("/informes").status_code == 302  # sigue sin sesión
 
 
 def test_usuario_inexistente_mismo_mensaje(browser, q):
@@ -55,7 +55,7 @@ def test_cierre_de_sesion(browser, make_user, q):
     b = browser(u)
     r = b.post("/logout")
     assert r.status_code == 302 and "/login" in r.headers["Location"]
-    assert b.get("/").status_code == 302
+    assert b.get("/informes").status_code == 302
     ev = last_event(q, "LOGOUT", u["username"])
     assert ev and ev["session_public_id"]
     s = q("SELECT end_reason FROM sessions WHERE public_id = %s", (ev["session_public_id"],))[0]
@@ -90,7 +90,7 @@ def test_sesion_expirada_absoluta(browser, make_user, q, root_conn_factory):
 
 def test_rutas_protegidas_sin_sesion(app):
     c = app.test_client()
-    for path in ("/", "/informes", "/consolidacion", "/registro", "/administracion/usuarios", "/informes/1", "/informes/1/pdf"):
+    for path in ("/informes", "/consolidacion", "/registro", "/administracion/usuarios", "/informes/1", "/informes/1/pdf"):
         r = c.get(path)
         assert r.status_code == 302 and "/login" in r.headers["Location"], path
     assert c.post("/informes/nuevo").status_code in (400, 401)

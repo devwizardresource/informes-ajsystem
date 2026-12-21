@@ -25,7 +25,7 @@ step "2/5 pip-audit sobre el entorno instalado ($PY)"
 step "3/5 requirements.lock coincide con requirements.txt"
 if "$PY" -m uv --version >/dev/null 2>&1; then
   tmp="$(mktemp)"
-  "$PY" -m uv pip compile requirements.txt --universal --python-version 3.10 --generate-hashes --no-header --quiet -o "$tmp"
+  "$PY" -m uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes --no-header --quiet -o "$tmp"
   if diff -q <(grep -v '^#' requirements.lock) <(grep -v '^#' "$tmp") >/dev/null; then
     echo "requirements.lock al día."
   else
@@ -37,8 +37,8 @@ else
 fi
 
 step "4/5 npm audit (despliegue y recursos de terceros)"
-npm audit --audit-level=low || fail=1
-(cd scripts/vendor-audit && npm audit --audit-level=low) || fail=1
+npm audit --ignore-scripts --audit-level=low || fail=1
+(cd scripts/vendor-audit && npm audit --ignore-scripts --audit-level=low) || fail=1
 
 step "5/5 Integridad SHA-256 de static/vendor y fuentes"
 (cd ajsystem/static && sha256sum --check --quiet vendor/SHA256SUMS) && echo "Archivos de terceros íntegros." || fail=1

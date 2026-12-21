@@ -50,6 +50,7 @@ img { max-width: 100%; }
 .container { width: 100%; max-width: 1280px; margin: 0 auto; padding: 22px 18px 40px; flex: 1; }
 .footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: .8rem; padding: 14px 20px; border-top: 1px solid var(--line); background: #fff; }
 .footer b { color: var(--ink); }
+.footer-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 h1 { font-size: 1.55rem; margin: .1em 0 .5em; letter-spacing: .01em; }
 h2 { font-size: 1.1rem; margin: 1.1em 0 .5em; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 20px; margin: 16px 0; }
@@ -222,7 +223,13 @@ legend { font-weight: 700; padding: 0 6px; }
 .login-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--grad); }
 .login-head img { height: 64px; width: auto; }
 .login form { padding: 8px 24px 24px; }
-.login h1 { font-size: 1.2rem; margin: 18px 24px 0; }
+.login h1, .login h2 { font-size: 1.2rem; margin: 18px 24px 0; }
+
+/* ---------- Páginas públicas ---------- */
+.public-home { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px 48px; align-items: start; max-width: 1080px; margin: 24px auto; }
+.public-text { max-width: 70ch; }
+.card.public-text { margin: 16px auto; }
+.public-text li { margin: 4px 0; }
 
 @media (max-width: 1080px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -240,6 +247,8 @@ legend { font-weight: 700; padding: 0 6px; }
   .userbox { flex-basis: 100%; justify-content: space-between; }
   .who { text-align: left; }
   .container { padding: 14px 12px 32px; }
+  .public-home { grid-template-columns: minmax(0, 1fr); margin: 0 auto; }
+  .public-home .login { order: -1; margin: 0 auto; }
   .user-create-form { grid-template-columns: minmax(0, 1fr); }
   .table thead { display: none; }
   .table, .table tbody, .table tr, .table td { display: block; width: 100%; }

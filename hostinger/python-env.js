@@ -3,7 +3,7 @@
  * Prepara el entorno Python de AJ System en el alojamiento Node.js de Hostinger.
  *
  * Hostinger solo despliega aplicaciones Node.js desde Git; este módulo localiza un
- * intérprete Python 3.10+ del servidor, crea un entorno virtual propio (.venv-runtime)
+ * intérprete Python 3.11+ del servidor, crea un entorno virtual propio (.venv-runtime)
  * e instala requirements.lock con `--require-hashes`: cada paquete se verifica contra la
  * suma SHA-256 fijada en el repositorio, así que un paquete alterado en el índice o en
  * tránsito se rechaza (falla cerrado). Es idempotente: si el lock no cambió y el entorno
@@ -22,8 +22,8 @@ const LOCKFILE = path.join(ROOT, "requirements.lock");
 // hicieran, uno borraría el entorno a medio instalar del otro.
 const BUILD_LOCK = path.join(ROOT, "tmp", "python-env.lock");
 const BUILD_LOCK_STALE_MS = 15 * 60 * 1000;
-const CANDIDATES = ["python3.13", "python3.12", "python3.11", "python3.10", "python3", "python"];
-const MIN_VERSION = [3, 10];
+const CANDIDATES = ["python3.13", "python3.12", "python3.11", "python3", "python"];
+const MIN_VERSION = [3, 11];
 
 function log(msg) {
   console.log(`[ajsystem] ${msg}`);
@@ -128,24 +128,36 @@ function buildPythonEnv() {
   const sys = findSystemPython();
   if (!sys) {
     throw new Error(
-      "No se encontró Python 3.10 o superior en el servidor. Defina AJS_PYTHON con la ruta del intérprete " +
+      "No se encontró Python 3.11 o superior en el servidor. Defina AJS_PYTHON con la ruta del intérprete " +
         "o use un plan de Hostinger con Python (VPS).");
   }
   log(`Python del sistema: ${sys.bin} (${sys.version}). Creando entorno en .venv-runtime ...`);
   fs.rmSync(VENV_DIR, { recursive: true, force: true });
+  let pip = [venvPython(), "-m", "pip"];
   let res = run(sys.bin, ["-m", "venv", VENV_DIR]);
   if (!res.ok) {
-    // Algunos servidores no traen ensurepip: se crea sin pip y se instala con get-pip si existe.
-    log("venv con pip falló; se intenta con virtualenv ...");
-    res = run(sys.bin, ["-m", "virtualenv", VENV_DIR]);
-    if (!res.ok) throw new Error(`No se pudo crear el entorno virtual:\n${res.out.slice(-2000)}`);
+    // Algunos servidores no traen ensurepip: se crea sin pip y se usa el pip del sistema.
+    // El motivo se registra siempre: sin él, una caída por permisos parece falta de virtualenv.
+    const reason = res.out.slice(-2000) || "sin salida";
+    log(`venv con pip falló: ${reason}`);
+    fs.rmSync(VENV_DIR, { recursive: true, force: true });
+    res = run(sys.bin, ["-m", "venv", "--without-pip", VENV_DIR]);
+    const probe = res.ok ? spawnSync(venvPython(), ["-c", "pass"], { encoding: "utf8" }) : null;
+    if (probe && probe.error) {
+      throw new Error(`El servidor no permite ejecutar el Python del entorno (${probe.error.code}). ` +
+        "Consúltelo con el soporte de Hostinger o use un plan VPS.");
+    }
+    if (!res.ok || probe.status !== 0) {
+      throw new Error(`No se pudo crear el entorno virtual:\n${res.out.slice(-2000) || reason}`);
+    }
+    pip = [sys.bin, "-m", "pip", "--python", venvPython()];
   }
 
   const py = venvPython();
   log("Instalando dependencias verificadas por hash (requirements.lock) ...");
   // --require-hashes: pip rechaza cualquier archivo cuyo SHA-256 no coincida con el lock.
   // --only-binary: no se ejecuta código de compilación (setup.py) de terceros en el servidor.
-  res = run(py, ["-m", "pip", "install", "--no-cache-dir", "--require-hashes", "--only-binary", ":all:",
+  res = run(pip[0], [...pip.slice(1), "install", "--no-cache-dir", "--require-hashes", "--only-binary", ":all:",
                  "--no-deps", "-r", LOCKFILE], { maxBuffer: 64 * 1024 * 1024 });
   if (!res.ok) throw new Error(`pip install falló (dependencias no verificadas o no disponibles):\n${res.out.slice(-4000)}`);
 

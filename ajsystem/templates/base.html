@@ -16,7 +16,7 @@
 <body>
 <a class="skip" href="#contenido">Saltar al contenido</a>
 <header class="topbar">
-  <a class="brand" href="{{ url_for('home.index') if current_user else url_for('auth.login') }}">
+  <a class="brand" href="{{ url_for('home.index') }}">
     <img src="{{ url_for('static', filename='img/logo-aj-system.png') }}?v={{ app_version }}"
          srcset="{{ url_for('static', filename='img/logo-aj-system.png') }}?v={{ app_version }} 1x, {{ url_for('static', filename='img/logo-aj-system@2x.png') }}?v={{ app_version }} 2x"
          alt="AJ System" width="93" height="38">
@@ -54,7 +54,9 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer class="footer"><span><b>AJ System</b>, todos los derechos reservados.</span><span>Versión {{ app_version }}</span></footer>
+<footer class="footer"><span><b>AJ System</b>, todos los derechos reservados.</span>
+  <nav class="footer-links" aria-label="Información del sitio"><a href="/acerca">Acerca de</a><a href="/contacto">Contacto</a><a href="/terminos">Términos</a><a href="/privacidad">Privacidad</a></nav>
+  <span>Versión {{ app_version }}</span></footer>
 {% block scripts %}{% endblock %}
 </body>
 </html>

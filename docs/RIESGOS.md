@@ -4,7 +4,7 @@
 
 | # | Tema | Impacto |
 |---|---|---|
-| 1 | **Plan de Hostinger**: Python 3.10+, Pango (PDF) y permiso para disparadores en MariaDB | Si falta alguno, la app no arranca o no genera PDF (ver DESPLIEGUE.md); alternativa: VPS |
+| 1 | **Plan de Hostinger**: Python 3.11+, Pango (PDF) y permiso para disparadores en MariaDB | Si falta alguno, la app no arranca o no genera PDF (ver DESPLIEGUE.md); alternativa: VPS |
 | 2 | Fila «Marca» añadida al formato oficial | Confirmar que se mantiene (permite ordenar equipos por marca y serie) |
 | 3 | Nombre visible del perfil responsable | Configurable en cualquier momento, sin código |
 | 4 | Interpretaciones de negocio de ROLES_Y_PERMISOS.md (visibilidad de borradores, «pendiente de revisión», edición tras reabrir) | Confirmar o ajustar |

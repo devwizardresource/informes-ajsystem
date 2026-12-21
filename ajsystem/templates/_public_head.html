@@ -1,0 +1,11 @@
+  <meta name="description" content="{{ page.description }}">
+  <link rel="canonical" href="{{ canonical }}">
+  <link rel="alternate" type="text/markdown" href="{{ page.path }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AJ System">
+  <meta property="og:title" content="{{ page.title }}">
+  <meta property="og:description" content="{{ page.description }}">
+  <meta property="og:url" content="{{ canonical }}">
+  {# Bloque de datos: el navegador no lo ejecuta, así que la CSP no lo bloquea. #}
+  <script type="application/ld+json">{{ structured_data|tojson }}</script>
+  <script src="{{ url_for('static', filename='js/webmcp.js') }}?v={{ app_version }}" defer></script>

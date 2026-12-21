@@ -18,9 +18,10 @@ from .reports import schema
 from .reports.service import STATUS_LABELS
 from .security import csrf, sessions
 from .security.authz import has_perm
+from .web import public
 
 # Browser-facing assets are cached for a year; bump this token when they change.
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 ERROR_MESSAGES = {
     400: "La solicitud no es válida. Recargue la página e inténtelo de nuevo.",
@@ -57,6 +58,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         AJS_SETTINGS=settings,
         AJS_REPORT_TEMPLATE=os.environ.get("AJS_REPORT_TEMPLATE", "aj_v1"),
         AJS_PUBLIC_BASE_URL=os.environ.get("AJS_PUBLIC_BASE_URL", "").strip().rstrip("/"),
+        AJS_CONTACT=public.load_contact(os.environ),
         SECRET_KEY=settings.secret_key,
         # La cookie de Flask solo transporta mensajes flash (sin datos sensibles).
         SESSION_COOKIE_NAME="ajs_flash",
@@ -82,14 +84,14 @@ def create_app(overrides: dict | None = None) -> Flask:
     tz = ZoneInfo(settings.timezone)
 
     from .web import admin, auth, consolidation, dashboard, home, logs, reports  # noqa: PLC0415
-    for bp in (auth.bp, home.bp, reports.bp, consolidation.bp, logs.bp, admin.bp, dashboard.bp):
+    for bp in (auth.bp, home.bp, reports.bp, consolidation.bp, logs.bp, admin.bp, dashboard.bp, public.bp):
         app.register_blueprint(bp)
 
     from .web.reports import UPLOAD_ENDPOINTS  # noqa: PLC0415
 
     @app.before_request
     def _before():
-        if request.endpoint == "static":
+        if request.endpoint == "static" or request.endpoint in public.SESSIONLESS_ENDPOINTS:
             return None
         if request.endpoint in UPLOAD_ENDPOINTS:
             request.max_content_length = 16 * 1024 * 1024

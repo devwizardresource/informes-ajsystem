@@ -8,13 +8,19 @@ from flask import Blueprint, current_app, g, render_template
 from .. import analytics, db, users
 from ..reports import service
 from ..security.authz import has_perm, require_perm
+from . import public
 
 bp = Blueprint("home", __name__)
 
 
 @bp.route("/")
-@require_perm("module.home")
 def index():
+    """Portada pública para quien llega sin sesión; panel personal para el usuario autenticado."""
+    return public.render_page("inicio") if public.is_anonymous_visit() else _panel()
+
+
+@require_perm("module.home")
+def _panel():
     user = g.user
     ctx = {
         "drafts": [],

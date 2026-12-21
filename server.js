@@ -45,7 +45,12 @@ let bindIndex = 0;
 let backendGen = 0;
 let lastBackendHint = null;
 let failures = 0;
+let startupFailures = 0;
+let startupRetryTimer = null;
+let bootInProgress = false;
+let deployWatcher = null;
 const bootStartedAt = Date.now();
+const STARTUP_GRACE_MS = 2 * 60 * 1000;
 
 // ---------------------------------------------------------------- utilidades
 
@@ -75,7 +80,8 @@ const STARTUP_HINTS = [
   [/\(2003,|\(2005,|\(2002,|\(2013,/, () => "No se pudo conectar con el servidor de base de datos. Revise AJS_DB_HOST (localhost en Hostinger) y AJS_DB_PORT (3306)."],
   [/\((1142|1227|1370|1419),/, () => "La cuenta de base de datos no tiene permiso para actualizar la estructura (migraciones). Use la cuenta de hPanel con todos los privilegios sobre la base en AJS_DB_USER/AJS_DB_PASSWORD o en AJS_DB_ADMIN_USER/AJS_DB_ADMIN_PASSWORD."],
   [/checksum distinto/, () => "Una migración ya aplicada en la base fue modificada en el repositorio. Restaure el archivo de migración original."],
-  [/No se encontró Python/, () => "El servidor no tiene Python 3.10 o superior disponible."],
+  [/No se encontró Python/, () => "El servidor no tiene Python 3.11 o superior disponible."],
+  [/no permite ejecutar el Python/, () => "El servidor no permite ejecutar el Python del entorno. Consúltelo con el soporte de Hostinger o use un plan VPS."],
   [/pip install falló/, () => "No se pudieron instalar las dependencias de Python verificadas por hash."],
   [/SHA-256|integridad/i, () => "Un archivo de terceros no coincide con su suma de verificación."],
   [/ModuleNotFoundError: No module named '([\w.]+)'/, (m) => `Falta el módulo de Python '${m[1]}' en el entorno.`],
@@ -147,20 +153,30 @@ function runFlask(py, args, { allowFail = false } = {}) {
   });
 }
 
-// Solo la espera del gunicorn vigente cuenta; las de arranques anteriores se abandonan.
+// Sigue el backend vigente si gunicorn reemplaza un worker mientras termina de arrancar.
 function waitForBackend(timeoutMs = 60000) {
-  const gen = backendGen;
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const attempt = () => {
-      if (gen !== backendGen) return;
-      const sock = backendSocketPath
-        ? net.connect(backendSocketPath)
-        : net.connect(backendPort, "127.0.0.1");
-      sock.once("connect", () => { sock.destroy(); if (gen === backendGen) resolve(); });
+      if (shuttingDown) return reject(new Error("arranque interrumpido al cerrar el proceso"));
+      const gen = backendGen;
+      const socketPath = backendSocketPath;
+      const port = backendPort;
+      if (!socketPath && !port) {
+        if (Date.now() > deadline) return reject(new Error("gunicorn no respondió a tiempo"));
+        return setTimeout(attempt, 500);
+      }
+      const sock = socketPath
+        ? net.connect(socketPath)
+        : net.connect(port, "127.0.0.1");
+      sock.once("connect", () => {
+        sock.destroy();
+        if (gen === backendGen) resolve();
+        else setTimeout(attempt, 0);
+      });
       sock.once("error", () => {
         sock.destroy();
-        if (gen !== backendGen) return;
+        if (gen !== backendGen) return setTimeout(attempt, 0);
         if (Date.now() > deadline) {
           const err = new Error("gunicorn no respondió a tiempo");
           err.hint = lastBackendHint;
@@ -271,6 +287,14 @@ function startGunicorn(py) {
     }
   });
 
+  // Sin este manejador, un fallo al ejecutar Python (p. ej. EACCES) derriba el proceso Node.
+  // waitForBackend vence, y el reintento de arranque vuelve a comprobar el entorno.
+  child.on("error", (err) => {
+    if (gen !== backendGen) return;
+    log(`No se pudo ejecutar gunicorn: ${err.code || err.message}`);
+    child = null;
+  });
+
   child.on("exit", (code, signal) => {
     if (gen !== backendGen) return;
     backendReady = false;
@@ -291,14 +315,18 @@ function startGunicorn(py) {
       failStartup(err);
     }
     setTimeout(async () => {
-      if (shuttingDown) return;
+      if (shuttingDown || gen !== backendGen) return;
       try {
         await selectBindTarget();
         startGunicorn(py);
         await waitForBackend();
         failures = 0;
         markBackendReady();
-      } catch (e) { failStartup(e); }
+      } catch (e) {
+        if (shuttingDown) return;
+        stopBackendForRetry();
+        scheduleStartupRetry(e);
+      }
     }, delay);
   });
 }
@@ -365,6 +393,9 @@ async function checkForDeploy(py) {
 }
 
 async function boot() {
+  if (bootInProgress || shuttingDown) return;
+  bootInProgress = true;
+  let backendStarted = false;
   try {
     log(`${verifyVendorIntegrity()} archivos de terceros verificados (SHA-256).`);
     const py = ensurePythonEnv();
@@ -381,17 +412,21 @@ async function boot() {
     bindTargets = bindCandidates();
     bindIndex = 0;
     await selectBindTarget();
-    setInterval(() => { checkForDeploy(py); }, RELOAD_CHECK_MS).unref();
+    if (deployWatcher) clearInterval(deployWatcher);
+    deployWatcher = setInterval(() => { checkForDeploy(py); }, RELOAD_CHECK_MS);
+    deployWatcher.unref();
     startGunicorn(py);
+    backendStarted = true;
     await waitForBackend();
+    startupFailures = 0;
     markBackendReady();
   } catch (err) {
-    if (err.retry && !shuttingDown) {
-      log(err.message);
-      setTimeout(boot, 10000);
-      return;
+    if (!shuttingDown) {
+      if (backendStarted) stopBackendForRetry();
+      scheduleStartupRetry(err);
     }
-    failStartup(err);
+  } finally {
+    bootInProgress = false;
   }
 }
 
@@ -401,6 +436,45 @@ function failStartup(err) {
   const hint = err.hint || startupHint(err.message);
   if (hint) log(`Causa probable: ${hint}`);
   log(`ERROR de arranque: ${err.message}`);
+}
+
+function stopBackendForRetry() {
+  const failedChild = child;
+  // Invalida reintentos del supervisor Gunicorn antes de volver a preparar el arranque.
+  backendGen += 1;
+  child = null;
+  backendReady = false;
+  if (failedChild && failedChild.exitCode === null) {
+    failedChild.kill("SIGTERM");
+    const killTimer = setTimeout(() => {
+      if (failedChild.exitCode === null) failedChild.kill("SIGKILL");
+    }, 5000);
+    killTimer.unref();
+  }
+  if (backendSocketPath) {
+    try { fs.unlinkSync(backendSocketPath); } catch { /* el proceso pudo quitarlo */ }
+  }
+  backendSocketPath = null;
+  backendPort = null;
+}
+
+function scheduleStartupRetry(err) {
+  if (shuttingDown || startupRetryTimer) return;
+  const delay = err.retry
+    ? 10000
+    : Math.min(60000, 5000 * 2 ** Math.min(startupFailures++, 4));
+  const hint = err.hint || startupHint(err.message);
+  const reason = hint || redact(err.message);
+  startupError = Date.now() - bootStartedAt > STARTUP_GRACE_MS ? err : null;
+  log(`Arranque incompleto: ${reason.replace(/\.$/, "")}. Se reintentará en ${Math.ceil(delay / 1000)} s.`);
+  // Al principio se responde 200 «iniciando» para superar el health check de Hostinger. Pasado
+  // ese margen se responde 503 con la causa (sin dejar de reintentar): un 200 indefinido
+  // ocultaría la caída y los buscadores indexarían la página de espera.
+  startupRetryTimer = setTimeout(() => {
+    startupRetryTimer = null;
+    void boot();
+  }, delay);
+  startupRetryTimer.unref();
 }
 
 // ---------------------------------------------------------------- proxy HTTP
@@ -481,6 +555,7 @@ server.listen(PORT, "0.0.0.0", () => {
 
 function shutdown() {
   shuttingDown = true;
+  if (startupRetryTimer) clearTimeout(startupRetryTimer);
   server.close();
   if (child) child.kill("SIGTERM");
   setTimeout(() => process.exit(0), 5000).unref();

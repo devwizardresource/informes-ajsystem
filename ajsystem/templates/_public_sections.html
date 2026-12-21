@@ -1,0 +1,10 @@
+{% for title, blocks in page.sections %}
+<h2>{{ title }}</h2>
+{% for block in blocks %}
+{% if block is string %}<p>{{ block }}</p>{% else %}<ul>{% for item in block %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+{% endfor %}
+{% endfor %}
+{% if contact and page.path in ('/', '/contacto') %}
+<h2>Datos de contacto</h2>
+<ul>{% for label, text, href in contact %}<li>{{ label }}: <a href="{{ href }}">{{ text }}</a></li>{% endfor %}</ul>
+{% endif %}

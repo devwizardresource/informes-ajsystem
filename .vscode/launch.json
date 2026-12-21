@@ -10,7 +10,7 @@
       "jinja": true,
       "justMyCode": true
     },
-    {
+    { 
       "name": "Pruebas (pytest)",
       "type": "debugpy",
       "request": "launch",

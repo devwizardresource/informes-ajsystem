@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }}{% endblock %}
+{% block head %}{% include "_public_head.html" %}{% endblock %}
+{% block content %}
+<div class="public-home">
+  <article class="public-text">
+    <h1>{{ page.title }}</h1>
+    <p>{{ page.description }}</p>
+    {% include "_public_sections.html" %}
+  </article>
+  <section class="login" aria-labelledby="acceso">
+    <div class="login-head"><img src="{{ url_for('static', filename='img/logo-aj-system@2x.png') }}?v={{ app_version }}" alt="AJ System" width="157" height="64"></div>
+    <h2 id="acceso">Iniciar sesión</h2>
+    {% include "_login_form.html" %}
+  </section>
+</div>
+{% endblock %}

@@ -8,7 +8,7 @@ El código vive en GitHub (`devwizardresource/informes-ajsystem`) y Hostinger lo
 |---|---|
 | `package.json` / `package-lock.json` | Lo exige el importador de Hostinger (sin dependencias npm). `npm run build` verifica y prepara Python; `npm start` arranca la app |
 | `hostinger/integrity.js` | Comprueba el SHA-256 de los archivos de terceros servidos al navegador (OCR y fuentes); si alguno cambió, la app no arranca |
-| `hostinger/python-env.js` | Busca Python **3.10+**, crea `.venv-runtime/` e instala `requirements.lock` con `--require-hashes --only-binary :all:` (cada paquete verificado por hash) |
+| `hostinger/python-env.js` | Busca Python **3.11+**, crea `.venv-runtime/` e instala `requirements.lock` con `--require-hashes --only-binary :all:` (cada paquete verificado por hash) |
 | `server.js` | Escucha en `PORT`, aplica migraciones, crea el primer responsable si se configura, arranca gunicorn en un socket Unix local y le reenvía el tráfico |
 
 ### Pasos en hPanel
@@ -41,6 +41,8 @@ AJS_INITIAL_ADMIN_PASSWORD=<temporal; se cambia en el primer acceso>
 4. Despliegue. En el primer arranque se aplican las migraciones y se crea el responsable inicial (solo si no existe ninguno). Active el certificado SSL del dominio: la cookie de sesión exige HTTPS.
 5. Cada `git push` a `main` se vuelve a desplegar (si activa el despliegue automático); las migraciones nuevas se aplican al arrancar. **Haga un respaldo antes de publicar una migración.** Si un arranque se corta a mitad de una migración (reinicio del proceso en Hostinger), el siguiente arranque la reanuda: omite lo que ya quedó creado (columnas, tablas, índices) y aplica el resto, sin tocar los datos existentes.
 
+Si una dependencia de arranque (por ejemplo, MySQL durante la migración) no responde, `server.js` reintenta el inicio con espera creciente, hasta 60 segundos entre intentos. Durante los dos primeros minutos muestra la página de inicio transitorio; después responde 503 con la causa y sigue reintentando. El detalle queda en el registro de la aplicación. Esto permite recuperarse de una interrupción temporal sin reiniciar manualmente desde hPanel. Los errores permanentes de configuración o permisos mantienen el 503 hasta corregirlos.
+
 **Recarga tras despliegue:** si Hostinger reemplaza los archivos sin reiniciar la aplicación, `server.js` detecta el cambio (cada 20 s; ajustable con `AJS_RELOAD_CHECK_SECONDS`), verifica integridad, aplica migraciones y recarga los workers de gunicorn sin corte. Así no conviven el código Python anterior y las plantillas nuevas (causa de la página de Inicio en blanco del 2026-10-20). Los cambios en `server.js` o `hostinger/` sí requieren reiniciar la app en hPanel.
 
 Variables opcionales: `AJS_AUTO_MIGRATE=0` (no migrar al arrancar), `AJS_DB_ADMIN_USER`/`AJS_DB_ADMIN_PASSWORD` (cuenta distinta para migrar), `AJS_PYTHON` (ruta del intérprete), `AJS_WORKERS`/`AJS_THREADS` (por defecto 2/4), `AJS_EDGE_PROXY_HOPS` (proxies de Hostinger delante de Node, por defecto 1).
@@ -53,7 +55,7 @@ Las fotos y firmas se guardan en la base de datos (no en el disco de la app), as
 
 ### Limitaciones en Hostinger compartido
 
-- **Python del servidor**: si no hay Python 3.9+ la página muestra «Servicio no disponible» y el registro de la app indica el motivo. Solución: `AJS_PYTHON` o un plan VPS.
+- **Python del servidor**: se requiere Python 3.11+ para recibir las correcciones de seguridad de Pillow 13. Si no está disponible, el registro indica el motivo y el arranque se reintenta; use `AJS_PYTHON` o un plan VPS con Python compatible.
 - **Una sola cuenta de base de datos**: hPanel no permite los privilegios mínimos de `sql/grants_app.sql`; la app usa la cuenta con todos los privilegios sobre su base. Los disparadores de solo inserción siguen protegiendo auditoría e historial ante la aplicación.
 - **Disparadores**: si el servidor tiene registro binario sin `log_bin_trust_function_creators`, la migración 0001 fallará al crear disparadores; habría que pedirlo al soporte de Hostinger o usar VPS.
 - **Respaldos**: `mysqldump` puede no estar disponible; use además las copias de bases de datos de hPanel.
@@ -99,6 +101,19 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Actualizaciones: respaldo → `git pull` → `pip install -r requirements.txt` → `flask db-migrate` → `flask db-grants` (cuando la cuenta web use privilegios mínimos) → reinicio → `verify-audit`.
 
 Configure `AJS_PUBLIC_BASE_URL` con la URL HTTPS pública del dominio para que las invitaciones de WhatsApp apunten al sitio correcto.
+
+## Páginas públicas y agentes
+
+`/`, `/acerca`, `/contacto`, `/terminos` y `/privacidad` son públicas; su texto vive en `ajsystem/web/public.py` (actualice `UPDATED` al cambiarlo). De ahí salen también `robots.txt`, `sitemap.xml`, `llms.txt`, la versión Markdown (`Accept: text/markdown`) y el servidor MCP de solo lectura (`/mcp`).
+
+Los datos de contacto no están en el código. Defínalos en el entorno; lo que falte o esté mal escrito no se publica:
+
+```
+AJS_CONTACT_EMAIL=contacto@su-dominio.com
+AJS_CONTACT_PHONE=+573001234567
+AJS_SAME_AS=https://www.linkedin.com/company/...,https://www.facebook.com/...
+```
+
 Las migraciones irreversibles o destructivas **no** se ejecutan sin respaldo verificado y autorización.
 
 ## Cuentas MySQL
