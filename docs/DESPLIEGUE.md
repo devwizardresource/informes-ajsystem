@@ -8,7 +8,7 @@ El código vive en GitHub (`devwizardresource/informes-ajsystem`) y Hostinger lo
 |---|---|
 | `package.json` / `package-lock.json` | Lo exige el importador de Hostinger (sin dependencias npm). `npm run build` verifica y prepara Python; `npm start` arranca la app |
 | `hostinger/integrity.js` | Comprueba el SHA-256 de los archivos de terceros servidos al navegador (OCR y fuentes); si alguno cambió, la app no arranca |
-| `hostinger/python-env.js` | Busca Python **3.11+**, crea `.venv-runtime/` e instala `requirements.lock` con `--require-hashes --only-binary :all:` (cada paquete verificado por hash) |
+| `hostinger/python-env.js` | Busca Python **3.11+**, crea `.venv-runtime/` e instala `requirements.lock` con `--require-hashes --only-binary :all:` (cada paquete verificado por hash). Si el servidor no deja crear el entorno virtual (Hostinger prohíbe los enlaces simbólicos desde 2026-11), instala en `.pydeps/` y ejecuta el Python del sistema con `PYTHONPATH` |
 | `server.js` | Escucha en `PORT`, aplica migraciones, crea el primer responsable si se configura, arranca gunicorn en un socket Unix local y le reenvía el tráfico |
 
 ### Pasos en hPanel

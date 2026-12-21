@@ -8,6 +8,10 @@
  * suma SHA-256 fijada en el repositorio, así que un paquete alterado en el índice o en
  * tránsito se rechaza (falla cerrado). Es idempotente: si el lock no cambió y el entorno
  * funciona, no reinstala nada.
+ *
+ * Si el servidor no permite crear el entorno virtual (Hostinger prohíbe los enlaces simbólicos
+ * en la carpeta de la aplicación desde 2026-11), las dependencias se instalan en .pydeps y se
+ * usa el Python del sistema con PYTHONPATH apuntando a esa carpeta.
  */
 const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -17,6 +21,11 @@ const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 const VENV_DIR = path.join(ROOT, ".venv-runtime");
 const MARKER = path.join(VENV_DIR, ".ajs-requirements.sha256");
+const DEPS_DIR = path.join(ROOT, ".pydeps");
+const DEPS_MARKER = path.join(DEPS_DIR, ".ajs-requirements.sha256");
+const IMPORT_CHECK = "import flask, pymysql, gunicorn, argon2, PIL, openpyxl";
+// Variables que necesita el intérprete elegido (vacío con entorno virtual).
+let extraEnv = {};
 const LOCKFILE = path.join(ROOT, "requirements.lock");
 // Hostinger arranca varios procesos Node a la vez: solo uno crea el entorno; si dos lo
 // hicieran, uno borraría el entorno a medio instalar del otro.
@@ -29,8 +38,12 @@ function log(msg) {
   console.log(`[ajsystem] ${msg}`);
 }
 
+function depsEnv() {
+  return { PYTHONPATH: DEPS_DIR, PYTHONNOUSERSITE: "1" };
+}
+
 function run(cmd, args, opts = {}) {
-  const res = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", env: process.env, ...opts });
+  const res = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", ...opts, env: { ...process.env, ...(opts.env || {}) } });
   return { ok: res.status === 0 && !res.error, out: `${res.stdout || ""}${res.stderr || ""}`.trim() };
 }
 
@@ -63,7 +76,22 @@ function requirementsHash() {
 function isReady() {
   if (!fs.existsSync(venvPython()) || !fs.existsSync(MARKER)) return false;
   if (fs.readFileSync(MARKER, "utf8").trim() !== requirementsHash()) return false;
-  return run(venvPython(), ["-c", "import flask, pymysql, gunicorn, argon2, PIL, openpyxl"]).ok;
+  return run(venvPython(), ["-c", IMPORT_CHECK]).ok;
+}
+
+// Devuelve el intérprete del sistema con el que se instaló .pydeps si sigue sirviendo.
+function depsReadyPython() {
+  if (!fs.existsSync(DEPS_MARKER)) return null;
+  const [hash, py] = fs.readFileSync(DEPS_MARKER, "utf8").split("\n");
+  if (hash !== requirementsHash() || !py) return null;
+  return run(py, ["-c", IMPORT_CHECK], { env: depsEnv() }).ok ? py : null;
+}
+
+function readyPython() {
+  if (isReady()) { extraEnv = {}; return venvPython(); }
+  const py = depsReadyPython();
+  if (py) { extraEnv = depsEnv(); return py; }
+  return null;
 }
 
 function pidAlive(pid) {
@@ -110,15 +138,15 @@ function acquireBuildLock() {
  * Si otro proceso está creando el entorno, el Error lleva `retry = true`.
  */
 function ensurePythonEnv() {
-  if (isReady()) return venvPython();
+  const ready = readyPython();
+  if (ready) return ready;
   if (!acquireBuildLock()) {
     const err = new Error("Otro proceso está preparando el entorno Python; se reintenta en unos segundos.");
     err.retry = true;
     throw err;
   }
   try {
-    if (isReady()) return venvPython();
-    return buildPythonEnv();
+    return readyPython() || buildPythonEnv();
   } finally {
     fs.rmSync(BUILD_LOCK, { recursive: true, force: true });
   }
@@ -133,40 +161,57 @@ function buildPythonEnv() {
   }
   log(`Python del sistema: ${sys.bin} (${sys.version}). Creando entorno en .venv-runtime ...`);
   fs.rmSync(VENV_DIR, { recursive: true, force: true });
-  let pip = [venvPython(), "-m", "pip"];
   let res = run(sys.bin, ["-m", "venv", VENV_DIR]);
   if (!res.ok) {
     // Algunos servidores no traen ensurepip: se crea sin pip y se usa el pip del sistema.
     // El motivo se registra siempre: sin él, una caída por permisos parece falta de virtualenv.
     const reason = res.out.slice(-2000) || "sin salida";
-    log(`venv con pip falló: ${reason}`);
+    log(`No se pudo crear el entorno virtual (${reason.split("\n").pop()}); se instala en .pydeps con el Python del sistema.`);
     fs.rmSync(VENV_DIR, { recursive: true, force: true });
-    res = run(sys.bin, ["-m", "venv", "--without-pip", VENV_DIR]);
-    const probe = res.ok ? spawnSync(venvPython(), ["-c", "pass"], { encoding: "utf8" }) : null;
-    if (probe && probe.error) {
-      throw new Error(`El servidor no permite ejecutar el Python del entorno (${probe.error.code}). ` +
-        "Consúltelo con el soporte de Hostinger o use un plan VPS.");
-    }
-    if (!res.ok || probe.status !== 0) {
-      throw new Error(`No se pudo crear el entorno virtual:\n${res.out.slice(-2000) || reason}`);
-    }
-    pip = [sys.bin, "-m", "pip", "--python", venvPython()];
+    return buildDepsDir(sys);
   }
 
   const py = venvPython();
   log("Instalando dependencias verificadas por hash (requirements.lock) ...");
   // --require-hashes: pip rechaza cualquier archivo cuyo SHA-256 no coincida con el lock.
   // --only-binary: no se ejecuta código de compilación (setup.py) de terceros en el servidor.
-  res = run(pip[0], [...pip.slice(1), "install", "--no-cache-dir", "--require-hashes", "--only-binary", ":all:",
+  res = run(py, ["-m", "pip", "install", "--no-cache-dir", "--require-hashes", "--only-binary", ":all:",
                  "--no-deps", "-r", LOCKFILE], { maxBuffer: 64 * 1024 * 1024 });
   if (!res.ok) throw new Error(`pip install falló (dependencias no verificadas o no disponibles):\n${res.out.slice(-4000)}`);
 
   fs.writeFileSync(MARKER, `${requirementsHash()}\n`);
+  extraEnv = {};
   log("Entorno Python listo.");
   return py;
 }
 
-module.exports = { ensurePythonEnv, venvPython, ROOT, log };
+function buildDepsDir(sys) {
+  if (!run(sys.bin, ["-m", "pip", "--version"]).ok) {
+    throw new Error(`El Python del sistema (${sys.bin}) no trae pip: no se pueden instalar las dependencias.`);
+  }
+  const staging = `${DEPS_DIR}.tmp`;
+  fs.rmSync(staging, { recursive: true, force: true });
+  log("Instalando dependencias verificadas por hash (requirements.lock) en .pydeps ...");
+  const res = run(sys.bin, ["-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
+                            "--require-hashes", "--only-binary", ":all:", "--no-deps",
+                            "--target", staging, "-r", LOCKFILE],
+                  { maxBuffer: 64 * 1024 * 1024, env: { PYTHONNOUSERSITE: "1" } });
+  if (!res.ok) throw new Error(`pip install falló (dependencias no verificadas o no disponibles):\n${res.out.slice(-4000)}`);
+  fs.writeFileSync(path.join(staging, ".ajs-requirements.sha256"), `${requirementsHash()}\n${sys.bin}`);
+  fs.rmSync(DEPS_DIR, { recursive: true, force: true });
+  fs.renameSync(staging, DEPS_DIR);
+  const py = depsReadyPython();
+  if (!py) throw new Error("Las dependencias se instalaron en .pydeps pero Python no puede importarlas.");
+  extraEnv = depsEnv();
+  log("Entorno Python listo (.pydeps).");
+  return py;
+}
+
+function pythonExtraEnv() {
+  return extraEnv;
+}
+
+module.exports = { ensurePythonEnv, pythonExtraEnv, venvPython, ROOT, log };
 
 // `npm run build`: prepara el entorno durante el despliegue. Si el contenedor de
 // compilación no tiene Python, no se aborta el despliegue: server.js lo reintenta al arrancar.

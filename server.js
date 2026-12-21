@@ -19,7 +19,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { ensurePythonEnv, ROOT, log } = require("./hostinger/python-env");
+const { ensurePythonEnv, pythonExtraEnv, ROOT, log } = require("./hostinger/python-env");
 const { verifyVendorIntegrity } = require("./hostinger/integrity");
 
 const PORT = Number(process.env.PORT || 3000);
@@ -68,7 +68,7 @@ function freePort() {
 
 function pythonEnv() {
   // Este proceso es siempre un proxy inverso delante de Flask: Flask confía en un salto.
-  return { ...process.env, AJS_TRUST_PROXY_HOPS: process.env.AJS_TRUST_PROXY_HOPS || "1", PYTHONUNBUFFERED: "1" };
+  return { ...process.env, ...pythonExtraEnv(), AJS_TRUST_PROXY_HOPS: process.env.AJS_TRUST_PROXY_HOPS || "1", PYTHONUNBUFFERED: "1" };
 }
 
 // Causa del fallo de arranque en lenguaje del operador. Solo nombra variables o pasos que
@@ -81,7 +81,7 @@ const STARTUP_HINTS = [
   [/\((1142|1227|1370|1419),/, () => "La cuenta de base de datos no tiene permiso para actualizar la estructura (migraciones). Use la cuenta de hPanel con todos los privilegios sobre la base en AJS_DB_USER/AJS_DB_PASSWORD o en AJS_DB_ADMIN_USER/AJS_DB_ADMIN_PASSWORD."],
   [/checksum distinto/, () => "Una migración ya aplicada en la base fue modificada en el repositorio. Restaure el archivo de migración original."],
   [/No se encontró Python/, () => "El servidor no tiene Python 3.11 o superior disponible."],
-  [/no permite ejecutar el Python/, () => "El servidor no permite ejecutar el Python del entorno. Consúltelo con el soporte de Hostinger o use un plan VPS."],
+  [/no trae pip/, () => "El Python del servidor no trae pip; defina AJS_PYTHON con otro intérprete 3.11+."],
   [/pip install falló/, () => "No se pudieron instalar las dependencias de Python verificadas por hash."],
   [/SHA-256|integridad/i, () => "Un archivo de terceros no coincide con su suma de verificación."],
   [/ModuleNotFoundError: No module named '([\w.]+)'/, (m) => `Falta el módulo de Python '${m[1]}' en el entorno.`],
