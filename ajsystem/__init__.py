@@ -21,7 +21,7 @@ from .security.authz import has_perm
 from .web import public
 
 # Browser-facing assets are cached for a year; bump this token when they change.
-__version__ = "1.9.1"
+__version__ = "1.9.2"
 
 ERROR_MESSAGES = {
     400: "La solicitud no es válida. Recargue la página e inténtelo de nuevo.",

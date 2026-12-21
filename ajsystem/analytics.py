@@ -36,6 +36,13 @@ def local_today(tz_name: str) -> dt.date:
     return dt.datetime.now(ZoneInfo(tz_name)).date()
 
 
+def first_report_day(tz_name: str, owner_id: int | None = None) -> dt.date | None:
+    """Día local del informe (no eliminado) más antiguo; None si aún no hay informes."""
+    sql = "SELECT MIN(created_at) AS first FROM reports WHERE deleted_at IS NULL"
+    row = db.query_one(sql + " AND owner_id = %s", (owner_id,)) if owner_id else db.query_one(sql)
+    return _local_day(row["first"], ZoneInfo(tz_name)) if row and row["first"] else None
+
+
 def day_label(day: dt.date) -> str:
     return f"{WEEKDAYS[day.weekday()]} {day.day} {MONTHS[day.month - 1]} {day.year}"
 

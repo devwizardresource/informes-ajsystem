@@ -205,3 +205,16 @@ def test_boton_firmar_coloca_la_firma_guardada_y_guardar_cambios_la_registra(bro
     other = browser(make_user("TECNICO"))
     _profile_signature(other)
     assert 'data-act="profile"' not in other.get(f"/informes/{rid}").get_data(as_text=True)
+
+
+def test_tablero_por_defecto_incluye_informes_antiguos(browser, make_user, monkeypatch):
+    """Sin filtros, el tablero cuenta desde el primer informe: no se queda en ceros tras semanas sin actividad."""
+    t = make_user("TECNICO")
+    create_report(browser(t))
+    real_today = analytics.local_today
+    monkeypatch.setattr(analytics, "local_today", lambda tz: real_today(tz) + dt.timedelta(days=200))
+    bd = browser(make_user("RESPONSABLE"))
+    kpi = '<span class="kpi-n">{}</span><span class="kpi-l">Informes realizados</span>'
+    page = bd.get(f"/tablero?tecnico={t['id']}").get_data(as_text=True)
+    assert kpi.format(1) in page  # el informe de hace 200 días sigue contando
+    assert kpi.format(0) in bd.get(f"/tablero?rango=30&tecnico={t['id']}").get_data(as_text=True)
