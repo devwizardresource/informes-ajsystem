@@ -35,6 +35,8 @@ jobs:
       - name: Instalar dependencias verificadas por hash
         run: |
           python -m venv .venv
+          # El pip que trae el Python de la imagen puede tener avisos publicados; pip-audit revisa el entorno entero.
+          .venv/bin/python -m pip install --upgrade pip==26.3.1
           .venv/bin/pip install --require-hashes --only-binary :all: --no-deps -r requirements.lock
           .venv/bin/pip install pip-audit==2.10.1 uv==0.13.6
       - name: Auditoría (pip-audit, npm audit, lock e integridad SHA-256)
